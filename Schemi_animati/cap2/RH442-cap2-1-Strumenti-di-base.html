@@ -340,6 +340,180 @@ h1{margin:2px 0 6px}
   p.parentNode.insertBefore(c, p.nextSibling);
  });
 }catch(e){}})();</script>
+<!--TERMINALE--><script>
+/* Comandi nei riquadri: sintassi colorata e scrittura con cursore.
+   Riconosce sia il prompt separato + un <text> per carattere, sia la riga intera "$ comando". */
+(function(){
+  "use strict";
+  var svg = document.getElementById("svg"); if (!svg || window.__term) return;
+  var NS = "http://www.w3.org/2000/svg";
+  var C = {prompt:"#8BE28B", cmd:"#5BC25B", opt:"#4DA3FF", str:"#F2C14E", va:"#C792EA",
+           op:"#FF7B72", path:"#56D4C4", com:"#7D848E", txt:"#ECEFF3"};
+  var PROMPT = /^(\[[^\]]*\])?[$#]$/, INTERA = /^((?:\[[^\]]*\])?[$#]\s+)\S/;
+  var NOTI = /^(sudo|su|dnf|yum|rpm|systemctl|journalctl|podman|oc|kubectl|ssh|scp|cat|ls|cd|cp|mv|rm|mkdir|echo|grep|find|vim|vi|useradd|usermod|userdel|groupadd|groupmod|passwd|chage|chmod|chown|mount|umount|lsblk|parted|pvcreate|vgcreate|lvcreate|lvextend|mkfs\S*|swapon|nmcli|ip|ss|firewall-cmd|semanage|restorecon|setenforce|getenforce|setsebool|getsebool|chronyc|timedatectl|hostnamectl|subscription-manager|rhc|flatpak|curl|tar|ps|top|kill|ausearch|sealert|exportfs|grubby|reboot|touch|head|tail|less|man|id|whoami|logger|umask|ln)$/;
+
+  function colora(s){
+    var col = [], re = /(\s+)|("[^"]*"?|'[^']*'?)|(\$\{?\w+\}?|\$\()|(\|\||&&|>>|2>&1|[|;<>&\\()])|([^\s"'$|;<>&\\()]+)|(.)/g, m;
+    var comando = true, commento = false;
+    while ((m = re.exec(s))){
+      var t = m[0], c = C.txt;
+      if (commento || (t.charAt(0) === "#" && m[5])){ commento = true; c = C.com; }
+      else if (m[2]){ c = C.str; comando = false; }
+      else if (m[3]){ c = C.va; }
+      else if (m[4]){ c = C.op; if (/^(\||\|\||&&|;|\()$/.test(t)) comando = true; }
+      else if (m[5]){
+        if (comando){ c = C.cmd; comando = (t === "sudo"); }
+        else if (t.charAt(0) === "-") c = C.opt;
+        else if (/^(\/|~|\.\.?\/)|\/\w/.test(t)) c = C.path;
+      }
+      for (var i = 0; i < t.length; i++) col.push(c);
+    }
+    return col;
+  }
+
+  function x(e){ return parseFloat(e.getAttribute("x")) || 0; }
+  function y(e){ return parseFloat(e.getAttribute("y")) || 0; }
+  function corpo(e){ return parseFloat(e.getAttribute("font-size")) || 15; }
+
+  /* le pagine che disegnavano già un cursore finto: ne resta uno solo, quello vero */
+  Array.prototype.forEach.call(svg.querySelectorAll(".scene text"), function(t){
+    if (/^[▮█▌]$/.test(t.textContent.trim())) t.style.display = "none";
+  });
+
+  /* Una riga = {pezzi:[elementi da scoprire], testi:[...], stato:[.st], scena} */
+  var righe = [];
+  Array.prototype.forEach.call(svg.querySelectorAll(".scene"), function(scena){
+    var testi = Array.prototype.slice.call(scena.querySelectorAll("text")), usati = new Set();
+    function st(e){ return e.closest(".st"); }
+    function chiave(e){ var g = st(e); return g ? g.getAttribute("data-f") + "-" + g.getAttribute("data-t") : "-"; }
+
+    testi.forEach(function(p, i){
+      if (usati.has(p)) return;
+      var s = p.textContent, intera = INTERA.exec(s);
+      if (PROMPT.test(s.trim())){
+        /* prompt separato: i caratteri sono i <text> successivi sulla stessa riga */
+        var car = [], cw = corpo(p) * 0.6, atteso = null, k = chiave(p);
+        for (var j = i + 1; j < testi.length; j++){
+          var e = testi[j], n = e.textContent.length;
+          if (Math.abs(y(e) - y(p)) > 1 || chiave(e) !== k || e.getAttribute("text-anchor") === "middle") break;
+          if (atteso !== null && (x(e) < atteso - cw * 0.6 || x(e) > atteso + cw * 6)) break;
+          if (PROMPT.test(e.textContent.trim())) break;
+          car.push(e); atteso = x(e) + n * cw;
+        }
+        if (!car.length) return;
+        var cmd = "", fine = null;
+        car.forEach(function(e){
+          if (fine !== null) cmd += " ".repeat(Math.max(0, Math.round((x(e) - fine) / cw)));
+          e._da = cmd.length; cmd += e.textContent; fine = x(e) + e.textContent.length * cw;
+        });
+        var col = colora(cmd);
+        p.setAttribute("fill", C.prompt);
+        car.forEach(function(e){ usati.add(e); });
+        var pezzi = [];
+        car.forEach(function(e){
+          var t = e.textContent;
+          if (t.length === 1){ e.setAttribute("fill", col[e._da]); pezzi.push(e); }
+          else spezza(e, col.slice(e._da, e._da + t.length), 0).forEach(function(q){ pezzi.push(q); });
+        });
+        car.forEach(function(e){ var g = st(e); if (g) g.style.transition = "none"; });
+        righe.push({pezzi:pezzi, prompt:p, scena:scena, testo:cmd, y:y(p), x:x(p)});
+      } else if (intera && (s.indexOf("$") === intera[1].search(/[$#]/) || NOTI.test(s.slice(intera[1].length).split(/\s/)[0]))){
+        var n0 = intera[1].length, c2 = colora(s.slice(n0));
+        var tutti = [];
+        for (var a = 0; a < n0; a++) tutti.push(C.prompt);
+        var spez = spezza(p, tutti.concat(c2), n0);
+        righe.push({pezzi:spez, prompt:p, scena:scena, testo:s.slice(n0), y:y(p), x:x(p)});
+      }
+    });
+  });
+  window.__term = righe.map(function(r){ return r.testo; });
+  if (!righe.length) return;
+
+  /* divide un <text> in un <tspan> per carattere; restituisce quelli da scoprire (dopo il prompt) */
+  function spezza(t, col, salta){
+    var s = t.textContent, out = [];
+    t.textContent = "";
+    t.setAttribute("xml:space", "preserve");
+    for (var i = 0; i < s.length; i++){
+      var q = document.createElementNS(NS, "tspan");
+      q.textContent = s.charAt(i); q.setAttribute("fill", col[i] || C.txt);
+      t.appendChild(q);
+      if (i >= salta) out.push(q);
+    }
+    return out;
+  }
+
+  function visibile(r){
+    if (!r.scena.classList.contains("cur")) return false;
+    var g = r.prompt.closest(".st");
+    return !g || g.classList.contains("on");
+  }
+
+  var cursore = document.createElementNS(NS, "rect");
+  cursore.setAttribute("class", "term-cursore");
+  cursore.setAttribute("fill", "#ECEFF3");
+  var css = document.createElement("style");
+  css.textContent = ".term-cursore{animation:termblink 1s steps(1) infinite}.term-cursore.scrive{animation:none}@keyframes termblink{50%{opacity:0}}";
+  document.head.appendChild(css);
+
+  var coda = [], timer = null, prima = [];
+
+  function scopri(r, si){ r.pezzi.forEach(function(e){ if (si) e.removeAttribute("fill-opacity"); else e.setAttribute("fill-opacity", "0"); }); }
+
+  /* cursore dopo i primi n caratteri della riga */
+  function metti(r, n){
+    try {
+    var p = r.prompt, h = corpo(p), cw = h * 0.6, e = n ? r.pezzi[n - 1] : null, cx, cy = r.y;
+    if (e && e.tagName === "text"){ cx = x(e) + cw; cy = y(e); }
+    else if (e){ var fine = e.parentNode.getEndPositionOfChar(Array.prototype.indexOf.call(e.parentNode.childNodes, e)); cx = fine.x; cy = fine.y; }
+    else if (r.pezzi[0].tagName === "text") cx = x(r.pezzi[0]);
+    else cx = r.pezzi[0].parentNode.getStartPositionOfChar(Array.prototype.indexOf.call(r.pezzi[0].parentNode.childNodes, r.pezzi[0])).x;
+    cursore.setAttribute("x", cx + 1); cursore.setAttribute("y", cy - h * 0.82);
+    cursore.setAttribute("width", cw * 0.95); cursore.setAttribute("height", h * 1.05);
+    var casa = p.closest(".st") ? p.closest(".st").parentNode : p.parentNode;
+    if (cursore.parentNode !== casa || casa.lastChild !== cursore) casa.appendChild(cursore);
+    } catch (err) { cursore.remove(); }     /* testo non ancora disegnato: niente cursore */
+  }
+
+  function avanti(){
+    var r = coda[0];
+    if (!r){ cursore.classList.remove("scrive"); return; }
+    if (r.n === undefined) r.n = 0;
+    cursore.classList.add("scrive");
+    metti(r, r.n);
+    if (r.n >= r.pezzi.length){
+      coda.shift(); delete r.n;
+      if (!coda.length){ cursore.classList.remove("scrive"); return; }
+      timer = setTimeout(avanti, 350); return;
+    }
+    var totale = coda.reduce(function(s, q){ return s + q.pezzi.length; }, 0);
+    var passo = Math.max(14, Math.min(75, 3000 / r.pezzi.length, 3500 / totale));
+    timer = setTimeout(function(){ r.pezzi[r.n].removeAttribute("fill-opacity"); r.n++; avanti(); }, r.n ? passo : 450);
+  }
+
+  function firma(r){ return r.x + "," + r.y + "," + r.testo; }
+
+  function aggiorna(){
+    var ora = righe.filter(visibile);
+    if (ora.length === prima.length && ora.every(function(r, i){ return r === prima[i]; })) return;
+    var gia = prima.filter(function(r){ return !coda.includes(r); }).map(firma);
+    var scena = prima.length && ora.length && prima[0].scena === ora[0].scena;
+    clearTimeout(timer);
+    coda.forEach(function(r){ delete r.n; });
+    righe.forEach(function(r){ scopri(r, true); });
+    coda = ora.filter(function(r){ return !(scena && gia.includes(firma(r))); })
+              .sort(function(a, b){ return a.y - b.y || a.x - b.x; });
+    coda.forEach(function(r){ scopri(r, false); });
+    prima = ora;
+    if (coda.length) avanti();
+    else if (ora.length){ var u = ora[ora.length - 1]; metti(u, u.pezzi.length); cursore.classList.remove("scrive"); }
+    else cursore.remove();
+  }
+
+  new MutationObserver(aggiorna).observe(svg, {subtree:true, attributes:true, attributeFilter:["class"]});
+  aggiorna();
+})();
+</script><!--/TERMINALE-->
 <script>/*miniature-schemi-js*/(function(){try{
  var svg = document.getElementById("svg"), stage = document.querySelector(".stage");
  var snum = document.getElementById("snum"), nav = document.getElementById("scenes");
